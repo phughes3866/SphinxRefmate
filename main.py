@@ -11,6 +11,7 @@ import sublime_plugin
 from .utils import lnk_ioUtils
 from .utils.lnk_parsingUtils import get_combo_plugin_settings, get_project_plugin_settings, getPyFileVars, getSettingsVars
 from .utils.loc_constants import settingsControl
+from .utils.loc_sphinxProject import findSphinxConfig
 from .utils.loc_intersphinxHelpers import getThinIntersphinxMap, validRefTypesList, getObjInvDisplayLists
 
 pluginName = __package__.split('.')[0]
@@ -154,9 +155,8 @@ class InsertRstEpilogSubstitutionCommand(lnk_ioUtils.MessageOutputUtils, sublime
         return dict(re.findall(find_replacement_patterns, rst_epilog_str))
 
     def get_rst_epilog_and_prolog(self):
-        subl_top_folder_path = self.view.window().extract_variables()["folder"]
-        confPyPath = os.path.join(subl_top_folder_path, 'conf.py')
-        if not os.access(confPyPath, os.R_OK):
+        confPyPath = findSphinxConfig(self.view)
+        if not confPyPath:
             return (None, None)
         else:
             confPyVarsToGet = ["rst_epilog", "rst_prolog"]
@@ -206,7 +206,7 @@ class VisibleIfHaveConfPyAndRstContextCommand(lnk_ioUtils.MessageOutputUtils, su
     """
     A dummy 'visibility-only' command for the top-level context menu,
     to make the menu visible only if the following 2 situations are true:
-    a) a {project folder}/conf.py exists and is readable i.e. this could be a sphinx project
+    a) a Sphinx conf.py exists and is readable i.e. this could be a sphinx project
     b) the presently active cursor is located in a 'text.restructuredtext' scope
     The class exploits the 'is_visible' method to return True/False as required.
     This command is used in the following 1x top level context menu:
@@ -225,11 +225,9 @@ class VisibleIfHaveConfPyAndRstContextCommand(lnk_ioUtils.MessageOutputUtils, su
             return True
         else:
             # Must check for a) extant 'conf.py', b) cursor in reSt context
-            subl_top_folder_path = self.view.window().extract_variables()["folder"]
-            # Check A: Does conf.py exist in a readable state?
-            if not os.access(os.path.join(subl_top_folder_path, 'conf.py'), os.R_OK):
+            if not findSphinxConfig(self.view):
                 logger.debug("Hiding top level context menu "
-                             "as conf.py absent from project root folder")
+                             "as no readable conf.py was found for this file")
                 return False
             elif not self.view.match_selector(self.view.sel()[0].begin(), "text.restructuredtext"):
                 logger.debug("Hiding top level context menu "
@@ -244,7 +242,7 @@ class VisibleIfHaveConfPyAndRstContextCommand(lnk_ioUtils.MessageOutputUtils, su
 class VisibleIfIntersphinxChecksOkCommand(lnk_ioUtils.MessageOutputUtils, sublime_plugin.TextCommand):
     """
     A dummy 'visibility-only' command for parent menus (which would be otherwise command-less),
-    to make the menu visible only if a {project folder}/conf.py file yields the following
+    to make the menu visible only if a Sphinx conf.py file yields the following
     two variables a) 'intersphinx_mapping' and b) 'html_baseurl'.
     The class exploits the 'is_visible' method to return True/False as required.
     This command is used in the following 2x second level context menus:
@@ -258,11 +256,10 @@ class VisibleIfIntersphinxChecksOkCommand(lnk_ioUtils.MessageOutputUtils, sublim
     targetMenuStr = "--placeholder--"
 
     def is_enabled(self, **kwargs):
-        # Construct the expected sphinx-doc project %root-folder%/conf.py file path
-        subl_top_folder_path = self.view.window().extract_variables()["folder"]
-        confPyPath = os.path.join(subl_top_folder_path, 'conf.py')
-        if not os.access(confPyPath, os.R_OK):
-            logger.debug(f"{self.targetMenuStr} menu disabled: as conf.py absent from project root folder")
+        # Construct the expected path to the nearest Sphinx conf.py
+        confPyPath = findSphinxConfig(self.view)
+        if not confPyPath:
+            logger.debug(f"{self.targetMenuStr} menu disabled: as no readable conf.py was found for this file")
             return False
 
         logger.debug(f"Determining {self.targetMenuStr} visibility by checking for key variables in {confPyPath}")
@@ -298,8 +295,7 @@ class InsertSphinxLinksCommand(lnk_ioUtils.MessageOutputUtils, sublime_plugin.Te
     The intersphinx_mapping var is located by searching a list of sphinx config files (as defined in the plugin and project settings)
     Note the requirement that an 'intersphinx_mapping' dictionary (see intersphinx extension) is available in the configs
     The 'intersphinx_mapping' dictionary can, however, be put into a config file without running intersphinx
-    The objects.inv paths that are found, if relative (highly likely), are normalised with respect to the sublime folder/project root
-    ` - this, it's assumed, is the root of the sphinx project, where the sphinx conf.py file resides
+    Relative objects.inv paths are resolved from the directory containing the selected conf.py.
     For each sphinx project referenced (just the current, or all) the first found and extant objects.inv file is used.
     The links found in this objects.inf file are presented to the user in a sublime quick panel where one can be selected to insert
     """
@@ -324,9 +320,11 @@ class InsertSphinxLinksCommand(lnk_ioUtils.MessageOutputUtils, sublime_plugin.Te
         self.datalist = []
         self.displaylist = []
 
-        # Find some essential/useful variables from the associated sphinx project %root-folder%/conf.py file
-        self.subl_top_folder_path = self.view.window().extract_variables()["folder"]
-        confPyPath = os.path.join(self.subl_top_folder_path, 'conf.py')
+        # Find some essential/useful variables from the nearest Sphinx conf.py
+        confPyPath = findSphinxConfig(self.view)
+        if not confPyPath:
+            self.error_message('No readable conf.py found for this file')
+            return
         confPyVarsToGet = ["intersphinx_mapping",
             "html_baseurl",
             "intersphinx_resolve_self"]
@@ -380,7 +378,7 @@ class InsertSphinxLinksCommand(lnk_ioUtils.MessageOutputUtils, sublime_plugin.Te
                     self.targetKeyList += [isKey]
         logger.debug(f"Compiling data for following intersphinx map keys: {self.targetKeyList} (all keys if list is empty)")
 
-        simpleMap = getThinIntersphinxMap(self.givenMap, self.subl_top_folder_path, self.targetKeyList)
+        simpleMap = getThinIntersphinxMap(self.givenMap, os.path.dirname(confPyPath), self.targetKeyList)
         # for thisKey, objInvPaths in self.normalise_map_dict().items():
         for thisKey, objInvPaths in simpleMap.items():
             for extantPath in objInvPaths:

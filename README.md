@@ -51,8 +51,10 @@ Use the main topbar menu in Sublime Text: `Tools` -> `Sphinx Refmate` -> `variou
 ## Settings
 Plugin settings can be edited via `Preferences` -> `Package Settings` -> `Sphinx Refmate` -> `Settings`. Below is a list of all the available SphinxRefmate settings, and their impact on plugin functionality.
 
-### "sphinx_check": true
-This setting determines whether Sphinx Refmate will check if it's running in a Sphinx Doc project before running plugin features (checks for top folder conf.py). Set to `false` to run in any environment.
+### "rstEnvCheck": true
+By default, the context menu requires a reStructuredText scope and a readable `conf.py`. Set this to `false` to skip those menu checks.
+
+SphinxRefmate looks for the nearest `conf.py` from the current file up to the containing folder open in Sublime Text. For example, opening a repository and editing `docs/guide/start.rst` will use `docs/conf.py` if present. Relative inventory paths are resolved from that configuration directory. Only use trusted projects because the plugin imports the selected configuration to read its settings.
 
 ### "enable_context_menu": true
 When this is set to `true` the 'right-click' context menu will show `Sphinx Refmate` menus in a restructuredText scope (or all scopes if `rst_check` is set to `false`). Set `enable_context_menu` to `false` to disable `Sphinx Refmate` context menus completely.
